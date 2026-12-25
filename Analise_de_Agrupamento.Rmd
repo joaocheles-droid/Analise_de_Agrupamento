@@ -1,0 +1,406 @@
+---
+title: "Analise de agrupamento"
+author: "Joao Paulo"
+date: "2026-12-25"
+output: html_document
+---
+
+## R Markdown
+
+## Resumo do programa
+
+Este relatório apresenta um fluxo completo de **análise exploratória de dados (AED)** e **análise de agrupamentos (clusterização)** aplicado ao conjunto de dados clássico `iris` (150 observações, 4 variáveis morfológicas numéricas e 3 espécies). O objetivo é inspecionar a estrutura das variáveis, visualizar padrões de separação entre grupos e comparar abordagens hierárquicas e não hierárquicas para a formação de clusters.
+
+Ao longo do documento, as etapas estão organizadas em:
+
+* **Inspeção inicial e exploração visual:** carregamento do dataset, verificação de estrutura (`str`) e resumo estatístico (`summary`), seguidos de gráficos de dispersão com `ggvis` para sépalas e pétalas (com e sem distinção por `Species`).
+* **Preparação para agrupamento:** remoção da coluna categórica `Species` e padronização das variáveis numéricas (`scale` / z-score) para equilibrar o peso das escalas no cálculo de distâncias.
+* **Clusterização hierárquica (2.1):** cálculo de distâncias euclidianas (e ao quadrado), comparação de métodos de ligação (`single`, `complete`, `average` e `ward.D`), análise de dendrogramas (base, `ggdendro` e `dendextend`) e cruzamento dos grupos (`Ward3`) com as espécies reais.
+* **Clusterização não hierárquica — K-means (2.2):** ajuste do algoritmo com `k = 3` (`set.seed` para reprodutibilidade), comparação entre `Ward3`, `kmeans3` e `Species`, cálculo de centroides e dispersão bidimensional.
+* **Seleção do número ótimo de clusters e validação (3):** avaliação de `k` por meio dos métodos do Cotovelo
+
+```{r}
+# Bibliotecas Utilizadas
+library(dplyr) #Pacote para organizar e manipular tabelas
+library(ggplot2) #Pacote para gerar gragficos
+library(ggvis) #Pacote para gerar graficos interativos para WEB 
+library(ggdendro) #Pacote para extrair dados, dendogramas e arvores de decisão 
+library(dendextend) #Pacote para visualizar, personalizar, manipular e comparar dendograma
+```
+
+## 1. Carregamento dos dados
+
+O comando `data(iris)` carrega explicitamente o conjunto de dados `iris` para a análise, favorecendo a reprodutibilidade do relatório.
+
+```{r}
+data(iris)
+str(iris)
+summary(iris)
+```
+
+## Análise gráfica com o pacote `ggvis`
+
+Os gráficos abaixo exploram as relações entre comprimento e largura das estruturas florais do dataset `iris`. Separar cada gráfico em seu próprio *chunk* facilita comentar os resultados e evita que um erro isole todos os gráficos.
+```{r}
+iris %>%
+  ggvis(~Sepal.Length, ~Sepal.Width)
+```
+##Comprimento e largura da sépala por espécie
+
+Mapeia Species na cor de preenchimento (fill) com escala nominal personalizada para verificar sobreposição entre as classes.
+
+```{r}
+iris %>%
+  ggvis(~Sepal.Length, ~Sepal.Width, fill = ~Species) %>%
+  scale_nominal("fill", range = c("green", "dodgerblue", "orange"))
+```
+
+##Comprimento e largura da pétala (visão geral)
+
+Exibe a dispersão conjunta de Petal.Length e Petal.Width para observar tendências e possíveis agrupamentos.
+
+```{r}
+iris %>%
+  ggvis(~Petal.Length, ~Petal.Width)
+```
+
+##Comprimento e largura da pétala por espécie
+
+Aplica a mesma paleta por Species, permitindo comparar se as dimensões da pétala separam melhor as espécies do que as da sépala.
+
+```{r}
+iris %>%
+  ggvis(~Petal.Length, ~Petal.Width, fill = ~Species) %>%
+  scale_nominal("fill", range = c("green", "dodgerblue", "orange"))
+```
+
+## 2. Análise de agrupamentos
+
+### Preparação e padronização dos dados
+
+Para aplicar técnicas de agrupamento (clusterização), removemos a variável alvo `Species` e mantemos apenas os atributos numéricos. Em seguida, padronizamos as variáveis (z-score) para que todas tenham o mesmo peso no cálculo de distâncias e definimos `iris.n` como o conjunto de trabalho da etapa.
+
+```{r}
+library(dplyr)
+
+# Dados numéricos (não padronizados)
+iris.q <- iris %>% select(-Species)
+
+# Dados numéricos padronizados (média 0 e desvio padrão 1)
+iris.z <- scale(iris.q)
+
+# Seleção do conjunto de trabalho: padronizado (iris.z) ou não padronizado (iris.q)
+iris.n <- as.data.frame(iris.z)
+```
+
+### 2.1 Cluster hierárquico
+### Cálculo das distâncias
+
+Calcula-se a matriz de distâncias euclidianas entre os casos padronizados (iris.n) e sua versão ao quadrado (d2), usada como base para os métodos aglomerativos.
+
+```{r}
+d <- dist(iris.n, method = "euclidean")
+d2 <- d^2
+```
+
+### Ajuste dos métodos de ligação
+
+Comparamos quatro estratégias de agrupamento hierárquico sobre d2: ligação simples (single), completa (complete), média (average) e método de Ward (ward.D).
+
+```{r}
+grupos.s <- hclust(d2, method = "single")    # Ligação simples
+grupos.c <- hclust(d2, method = "complete")  # Ligação completa
+grupos.m <- hclust(d2, method = "average")   # Ligação média
+grupos.w <- hclust(d2, method = "ward.D")    # Método de Ward
+```
+
+### Dendrograma base e cortes
+
+Selecionamos o resultado de Ward (grupos.w), desenhamos o dendrograma e sobrepomos retângulos indicativos para k = 3, 5 e 6 grupos (apenas para exploração visual).
+```{r}
+clstr <- grupos.w
+plot(
+  clstr,
+  labels = FALSE,
+  hang = -1,
+  main = "Dendrograma - Ward (d2)",
+  xlab = "Observações (iris)",
+  sub = ""
+)
+
+grupos <- cutree(clstr, k = 3)
+rect.hclust(clstr, k = 3, border = "red")
+rect.hclust(clstr, k = 5, border = "blue")
+rect.hclust(clstr, k = 6, border = "green")
+```
+###Atribuição dos grupos e tabela de contingência
+
+Adicionamos a partição Ward3 ao dataset iris e cruzamos com Species para avaliar quantas observações de cada espécie caíram no mesmo cluster.
+
+```{r}
+iris$Ward3 <- as.factor(grupos)
+
+table(iris$Ward3)
+table(iris$Ward3, iris$Species)
+```
+
+
+###Dendrogramas com ggdendro e dendextend
+
+Versões alternativas do dendrograma para relatório, incluindo rotação e coloração de ramos e rótulos por grupo.
+
+```{r, warning=FALSE}
+
+library(ggplot2)
+library(dendextend)
+
+dend <- as.dendrogram(clstr)
+dend.limpo <- dend %>%
+  set("labels", rep("", nobs(dend))) %>%
+  color_branches(k = 3)
+
+ggplot(as.ggdend(dend.limpo), horiz = TRUE) +
+  labs(title = "Dendrograma horizontal (k = 3)", x = NULL, y = "Altura (d2)") +
+  theme_minimal()
+```
+
+
+### 2.2 Cluster não-hierárquico — K-means
+
+#### Inspeção inicial e conferência dos dados
+
+Verificamos os nomes das colunas, as primeiras linhas de `iris` e a base padronizada `iris.n` antes de ajustar o modelo.
+
+```{r}
+names(iris)
+head(iris)
+head(iris.n)
+```
+
+### Ajuste do K-means (k = 3)
+
+Fixamos a semente (set.seed(123)) para garantir reprodutibilidade e aplicamos o algoritmo K-means sobre iris.n.
+
+```{r}
+k <- 3
+set.seed(123)
+gruposk <- kmeans(iris.n, centers = k)
+
+# Resumo do modelo (evite imprimir gruposk[] e o vetor completo no relatório final)
+gruposk
+```
+
+### Atribuição e comparação entre métodos
+
+Adicionamos os clusters do K-means como fator (iris$kmeans3) e comparamos as distribuições com Ward3 e com as espécies reais (Species).
+
+```{r}
+iris$kmeans3 <- as.factor(gruposk$cluster)
+
+table(iris$Ward3)
+table(iris$kmeans3)
+table(iris$Ward3, iris$kmeans3)
+table(iris$Ward3, iris$Species)
+table(iris$kmeans3, iris$Species)
+```
+
+### Centroides dos grupos (Ward3)
+
+Calculamos as médias das variáveis morfológicas para cada cluster de Ward3 (na unidade original em cm), que servirão de referência no gráfico.
+
+```{r}
+centros_w3 <- iris %>%
+  group_by(Ward3) %>%
+  summarise(
+    Sepal.Length = mean(Sepal.Length, na.rm = TRUE),
+    Sepal.Width  = mean(Sepal.Width, na.rm = TRUE),
+    Petal.Length = mean(Petal.Length, na.rm = TRUE),
+    Petal.Width  = mean(Petal.Width, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+centros_w3
+```
+
+### Dispersão com centroides
+
+Visualizamos a separação dos grupos de Ward3 em duas dimensões e marcamos os respectivos centroides.
+
+```{r}
+ggplot(iris, aes(x = Petal.Length, y = Sepal.Length, color = Ward3)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_point(
+    data = centros_w3,
+    aes(x = Petal.Length, y = Sepal.Length, color = Ward3),
+    shape = 8, size = 5, stroke = 1.2
+  ) +
+  labs(
+    x = "Comprimento da pétala (cm)",
+    y = "Comprimento da sépala (cm)",
+    color = "Cluster (Ward3)",
+    title = "Dispersão por cluster (Ward3) com centroides"
+  ) +
+  theme_minimal()
+```
+
+### 3. Pacotes específicos e escolha do número ótimo de clusters
+
+A análise de agrupamentos conta com diferentes critérios para apoiar a definição de `k`. Abaixo aplicamos os métodos do Cotovelo (WSS), Silhueta e Gap Statistic sobre `iris.n`, seguidos da visualização final do K-means e de um dendrograma comparativo.
+
+```{r, message=FALSE, warning=FALSE}
+library(factoextra)
+library(cluster)
+```
+
+### 3.1 Método do Cotovelo (Elbow / WSS)
+
+Comparamos a versão rápida do fviz_nbclust(), uma configuração com mais inicializações (nstart = 25) e uma tabela explícita da redução de WSS entre k e k - 1.
+
+```{r, message=FALSE, warning=FALSE}
+set.seed(123)
+fviz_nbclust(iris.n, kmeans, method = "wss") +
+  ggtitle("Método do Cotovelo")
+```
+
+```{r, message=FALSE, warning=FALSE}
+set.seed(123)
+fviz_nbclust(
+  iris.n,
+  FUNcluster = kmeans,
+  method     = "wss",
+  k.max      = 15,
+  nstart     = 25,
+  linecolor  = "darkred"
+) +
+  labs(
+    title    = "Método do Cotovelo (WSS)",
+    subtitle = "Procure o ponto onde a curva 'dobra'",
+    x        = "Número de clusters (k)",
+    y        = "WSS"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+```{r, message=FALSE, warning=FALSE}
+set.seed(123)
+kmax <- 15
+wss_valores <- sapply(1:kmax, function(k) {
+  kmeans(iris.n, centers = k, nstart = 25)$tot.withinss
+})
+
+tabela_wss <- data.frame(
+  k       = 1:kmax,
+  WSS     = round(wss_valores, 2),
+  Reducao = c(NA, round(-diff(wss_valores), 2))
+)
+
+tabela_wss
+```
+
+### 3.2 Método da Silhueta (Silhouette)
+
+Avaliamos a largura média da silhueta para diferentes valores de k e, em seguida, inspecionamos a qualidade individual de cada observação para k = 3.
+
+```{r, message=FALSE, warning=FALSE}
+set.seed(123)
+fviz_nbclust(iris.n, kmeans, method = "silhouette") +
+  ggtitle("Método da Silhueta")
+```
+
+```{r, message=FALSE, warning=FALSE}
+set.seed(123)
+fviz_nbclust(
+  iris.n,
+  FUNcluster = kmeans,
+  method     = "silhouette",
+  k.max      = 15,
+  nstart     = 25,
+  linecolor  = "darkred"
+) +
+  labs(
+    title    = "Método da Silhueta",
+    subtitle = "O maior valor médio indica o k ideal",
+    x        = "Número de clusters (k)",
+    y        = "Largura média da silhueta"
+  ) +
+  theme_minimal(base_size = 13)
+```
+
+```{r, message=FALSE, warning=FALSE}
+fviz_silhouette(silhouette(gruposk$cluster, dist(iris.n)))
+```
+
+#### 3.3 Método Gap Statistic
+
+Comparamos o agrupamento observado com amostras de referência via fviz_nbclust() e clusGap() (com B = 50 reamostragens para manter o tempo de compilação controlado).
+
+```{r, message=FALSE, warning=FALSE}
+set.seed(543)
+fviz_nbclust(iris.n, kmeans, method = "gap_stat", nboot = 50) +
+  ggtitle("Método Gap Statistic")
+```
+
+```{r, message=FALSE, warning=FALSE}
+set.seed(543)
+gap_stat <- clusGap(
+  iris.n,
+  FUN    = kmeans,
+  nstart = 25,
+  K.max  = 10,
+  B      = 50
+)
+
+print(gap_stat)
+
+fviz_gap_stat(gap_stat) +
+  labs(
+    title    = "Estatística Gap",
+    subtitle = "O primeiro máximo local sugere o k ideal"
+  )
+```
+
+
+### 3.4 Ajuste final do K-means e comparação hierárquica
+
+Com base nos critérios anteriores, fixamos k_otimo = 3 para ajustar o K-means com múltiplas inicializações e visualizar os grupos em dois pares de variáveis padronizadas.
+
+```{r, message=FALSE, warning=FALSE}
+k_otimo <- 3
+set.seed(123)
+g_kmeans <- kmeans(iris.n, centers = k_otimo, nstart = 25)
+
+fviz_cluster(
+  g_kmeans,
+  data         = iris.n[, 1:2],
+  palette      = c("#008B00", "#2E9FDF", "#FFB909"),
+  geom         = "point",
+  ellipse.type = "convex",
+  ggtheme      = theme_bw()
+) +
+  ggtitle(paste("Agrupamento K-means com", k_otimo, "clusters (vars 1 e 2)"))
+
+fviz_cluster(
+  g_kmeans,
+  data         = iris.n[, c(1, 3)],
+  palette      = c("#008B00", "#2E9FDF", "#FFB909"),
+  geom         = "point",
+  ellipse.type = "convex",
+  ggtheme      = theme_bw()
+) +
+  ggtitle(paste("Agrupamento K-means com", k_otimo, "clusters (vars 1 e 3)"))
+```
+
+```{r, message=FALSE, warning=FALSE}
+hc <- hclust(dist(iris.n), method = "ward.D2")
+
+fviz_dend(
+  hc,
+  k                 = k_otimo,
+  cex               = 0.5,
+  k_colors          = c("#008B00", "#2E9FDF", "#FFB909"),
+  color_labels_by_k = TRUE,
+  rect              = TRUE
+) +
+  ggtitle("Dendrograma - Agrupamento Hierárquico (Ward.D2)")
+```
+
